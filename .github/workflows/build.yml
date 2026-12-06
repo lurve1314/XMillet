@@ -20,7 +20,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # miuix 0.9.5-rc02 需要 compileSdk 37.2；AGP 会按需自动下载，这里先接受许可
+      # miuix 0.9.5-rc02 需要 compileSdk 37.2
       - name: Accept Android SDK licenses
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -37,60 +37,30 @@ jobs:
           echo "VERSION_NAME=$NAME" >> "$GITHUB_ENV"
           echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
-      - name: Decode release keystore (optional)
-        env:
-          KS_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$KS_B64" ]; then
-            umask 077
-            printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
-            echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
-            echo "HAS_RELEASE_KEY=1" >> "$GITHUB_ENV"
-          else
-            echo "::notice::未配置 RELEASE_KEYSTORE_B64，只构建 debug APK"
-          fi
-
-      - name: Build debug APK
+      # 只构建 Release，不强制要求签名
+      - name: Build release APK
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          ./gradlew --no-daemon --stacktrace assembleRelease
 
-      - name: Build release APK
-        if: env.HAS_RELEASE_KEY == '1'
-        env:
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon --stacktrace assembleRelease
-
-      - name: Remove keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release.p12"
-
-      - name: Stage APKs
+      - name: Stage APK
         run: |
           shopt -s nullglob
           mkdir -p dist
-          for f in app/build/outputs/apk/debug/*.apk; do
-            cp "$f" "dist/XMillet-debug-v${VERSION_NAME}+${SHORT_SHA}.apk"
-            break
-          done
+          count=0
           for f in app/build/outputs/apk/release/*.apk; do
             cp "$f" "dist/XMillet-release-v${VERSION_NAME}+${SHORT_SHA}.apk"
+            count=$((count + 1))
             break
           done
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: XMillet-debug-v${{ env.VERSION_NAME }}+${{ env.SHORT_SHA }}
-          path: dist/XMillet-debug-*.apk
-          if-no-files-found: error
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No release APK found"
+            exit 1
+          fi
 
       - name: Upload release APK
-        if: env.HAS_RELEASE_KEY == '1'
         uses: actions/upload-artifact@v7
         with:
           name: XMillet-release-v${{ env.VERSION_NAME }}+${{ env.SHORT_SHA }}
           path: dist/XMillet-release-*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
